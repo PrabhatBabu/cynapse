@@ -1,0 +1,97 @@
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: doc_platform_db
+    env_file: .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database:/docker-entrypoint-initdb.d
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: doc_platform_mq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    env_file: .env
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+
+  backend:
+    build: ./backend-java
+    container_name: doc_platform_backend
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+      - rabbitmq
+    volumes:
+      - doc_platform_uploads:/app/uploads
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASS}
+
+  frontend:
+    build: ./frontend-nextjs
+    container_name: doc_platform_frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  worker-file-processor:
+    build: ./worker-python
+    container_name: doc_platform_worker_files
+    command: python worker.py
+    depends_on:
+      - rabbitmq
+      - postgres
+      - backend
+    env_file: .env
+    volumes:
+      - doc_platform_uploads:/app/uploads
+    environment:
+      PYTHONUNBUFFERED: 1
+      DB_HOST: postgres
+      RABBIT_HOST: rabbitmq
+      UPLOAD_FOLDER: /app/uploads
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASS: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASS: ${RABBITMQ_PASS}
+
+  worker-chat-service:
+    build: ./worker-python
+    container_name: doc_platform_worker_chat
+    command: python chat_service.py
+    ports:
+      - "5000:5000"
+    depends_on:
+      - rabbitmq
+      - postgres
+      - backend
+    environment:
+      PYTHONUNBUFFERED: 1
+      DB_HOST: postgres
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASS: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+
+volumes:
+  postgres_data:
+  doc_platform_uploads:

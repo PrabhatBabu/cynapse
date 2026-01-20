@@ -1,0 +1,53 @@
+sequenceDiagram
+    autonumber
+    actor User
+    participant Frontend as Frontend (Next.js)
+    participant Java as API Gateway (Spring Boot)
+    participant DB as PostgreSQL (pgvector)
+    participant Rabbit as Message Broker (RabbitMQ)
+    participant Worker as Worker Service (Python)
+    participant Chat as Chat Service (Python)
+    participant AI as OpenAI API
+
+    Note over User, AI: SCENARIO 1: ASYNCHRONOUS FILE UPLOAD
+
+    User->>Frontend: Uploads "contract.pdf"
+    Frontend->>Java: POST /api/upload (File)
+    activate Java
+    Java->>Java: Save file to "uploads/" folder
+    Java->>DB: INSERT document metadata (Status: PENDING)
+    DB-->>Java: Returns ID: 101
+    Java->>Rabbit: Publish Message ("Process ID: 101")
+    Java-->>Frontend: Return 200 OK ("File Uploaded")
+    deactivate Java
+    Frontend-->>User: Show "Upload Successful"
+    note right of Java: Java is done! The user is not blocked.
+    activate Worker
+    Rabbit->>Worker: Consumes Message ("ID: 101")
+    Worker->>DB: UPDATE status to "PROCESSING"
+    Worker->>Worker: Read PDF & Chunk Text
+    Worker->>AI: Request Embeddings (Vectorize Text)
+    AI-->>Worker: Returns Vectors [0.1, 0.5...]
+    Worker->>DB: INSERT Text Chunks + Vectors
+    Worker->>DB: UPDATE status to "COMPLETED"
+    deactivate Worker
+
+    Note over User, AI: SCENARIO 2: REAL-TIME CHAT (RAG)
+
+    User->>Frontend: Asks "What is the termination fee?"
+    Frontend->>Java: POST /api/chat ("What is the termination fee?")
+    activate Java
+    Java->>Chat: Forward Request (HTTP)
+    activate Chat
+    Chat->>AI: Embed Question ("What is the termination fee?")
+    AI-->>Chat: Returns Query Vector
+    Chat->>DB: SELECT * FROM chunks ORDER BY similarity
+    DB-->>Chat: Returns relevant text chunks
+    Chat->>AI: Prompt: "Answer using this context..."
+    AI-->>Chat: Returns "The fee is $500."
+    Chat-->>Java: JSON { "answer": "The fee is $500." }
+    deactivate Chat
+
+    Java-->>Frontend: JSON { "answer": "The fee is $500." }
+    deactivate Java
+    Frontend-->>User: Displays Answer

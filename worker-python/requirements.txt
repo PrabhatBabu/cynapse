@@ -1,0 +1,11 @@
+pika
+psycopg2
+python-dotenv
+pypdf
+langchain
+langchain-community
+langchain-openai
+openai
+numpy
+flask
+flask-cors

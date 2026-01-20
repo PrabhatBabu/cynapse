@@ -1,0 +1,53 @@
+graph TD
+    %% STYLES
+    classDef docker fill:#e1f5fe,stroke:#01579b,stroke-width:2px,stroke-dasharray: 5 5;
+    classDef client fill:#fff3e0,stroke:#e65100,stroke-width:2px;
+    classDef java fill:#fce4ec,stroke:#880e4f,stroke-width:2px;
+    classDef python fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px;
+    classDef db fill:#e0f7fa,stroke:#006064,stroke-width:2px;
+    classDef external fill:#f3e5f5,stroke:#4a148c,stroke-width:2px;
+
+    User[👤 User]:::client
+
+    subgraph Docker_Network ["🐳 Docker Compose Network"]
+        
+        %% FRONTEND
+        Frontend[("💻 Frontend UI<br><b>Next.js 14 + Tailwind CSS</b>")]:::client
+
+        %% BACKEND
+        Backend[("🛡️ API Gateway<br><b>Java Spring Boot 3</b><br>Template: RestTemplate")]:::java
+
+        %% QUEUE
+        Rabbit[("🐇 Message Broker<br><b>RabbitMQ</b><br>Queue: doc_queue")]:::db
+
+        %% DATA
+        DB[("🗄️ Database<br><b>PostgreSQL 15</b><br>Extension: <b>pgvector</b>")]:::db
+        Volume[("📂 Shared Volume<br><b>Docker Volumes</b><br>(/app/uploads)")]:::db
+
+        %% PYTHON SERVICES
+        subgraph Python_Stack ["🐍 Python AI Services"]
+            Worker[("⚙️ Ingestion Worker<br><b>Python 3.9</b><br>Libs: <i>LangChain, pika, PyPDF</i><br>(Background Process)")]:::python
+            ChatService[("🧠 RAG Chat Service<br><b>Python 3.9 + Flask</b><br>Libs: <i>LangChain, OpenAI</i>")]:::python
+        end
+    end
+
+    %% EXTERNAL
+    OpenAI[("<b>OpenAI API</b><br>(Embeddings <br>& GPT-3.5)")]:::external
+
+    %% FLOWS
+    User <-->|HTTP| Frontend
+    Frontend <-->|REST API / JSON| Backend
+
+    %% Upload Flow
+    Backend --"1. Save File"--> Volume
+    Backend --"2. Save Metadata"--> DB
+    Backend --"3. Publish Event ID"--> Rabbit
+    Rabbit --"4. Consume Event"--> Worker
+    Worker --"5. Read PDF"--> Volume
+    Worker --"6. Generate Embeddings"--> OpenAI
+    Worker --"7. Save Vectors"--> DB
+
+    %% Chat Flow
+    Backend --"Proxy Chat Request"--> ChatService
+    ChatService --"8. Vector Search"--> DB
+    ChatService --"9. Generate Answer"--> OpenAI
