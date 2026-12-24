@@ -463,7 +463,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Queue depth",
-      "description": "Waiting rising steadily means the worker can't keep up",
+      "description": "Waiting rising steadily means the worker can't keep up. Dead letter above 0 needs a look in the RabbitMQ console.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -494,6 +494,17 @@
           "expr": "sum(rabbitmq_queue_messages_unacked{queue=\"doc_queue\"})",
           "legendFormat": "Processing",
           "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rabbitmq_queue_messages_ready{queue=\"doc_queue.dlq\"})",
+          "legendFormat": "Dead letter",
+          "refId": "C",
           "instant": false,
           "range": true
         }

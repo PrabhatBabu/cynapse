@@ -99,10 +99,15 @@ MSG_REJECTED = "The AI service could not process this document."
 MSG_SERVICE = "The AI service is not set up correctly. Please try again later."
 MSG_TEMPORARY = "A temporary error kept this document from being processed. Please try again later."
 MSG_UNEXPECTED = "An unexpected error occurred while processing this document."
+MSG_GAVE_UP = "Processing this document stopped unexpectedly several times. It may be too large or damaged."
 
 
 class NoTextError(Exception):
     """The file was read but contains no extractable text."""
+
+
+class GaveUpError(Exception):
+    """Earlier tries never finished, e.g. the worker crashed on this document."""
 
 
 def classify(exc):
@@ -122,6 +127,8 @@ def classify(exc):
         return TRANSIENT, MSG_TEMPORARY
     if isinstance(exc, NoTextError):
         return PERMANENT, MSG_NO_TEXT
+    if isinstance(exc, GaveUpError):
+        return PERMANENT, MSG_GAVE_UP
     if isinstance(exc, FileNotFoundError):
         return PERMANENT, MSG_MISSING
     if isinstance(exc, (PyPdfError, UnicodeDecodeError)):
@@ -178,9 +185,12 @@ def index_document(conn, cursor, file_id, span):
     # The same document can be queued more than once (the sweeper re-sends
     # stuck ones), so skip it if it is already done instead of paying to
     # embed it again.
+    # The attempt is counted here, before the work, so that tries which crash
+    # the worker count too. Otherwise such a document would cycle forever
+    # between the dead letter queue and the sweeper.
     cursor.execute(
-        "UPDATE documents SET status = 'PROCESSING', updated_at = now() "
-        "WHERE id = %s AND status <> 'COMPLETED' RETURNING file_path",
+        "UPDATE documents SET status = 'PROCESSING', attempts = COALESCE(attempts, 0) + 1, "
+        "updated_at = now() WHERE id = %s AND status <> 'COMPLETED' RETURNING file_path, attempts",
         (file_id,),
     )
     record = cursor.fetchone()
@@ -189,7 +199,11 @@ def index_document(conn, cursor, file_id, span):
         logger.info("Document %s is already completed or no longer exists, skipping", file_id)
         return False
     # The stored name, e.g. "<uuid>.pdf". Older rows store the original name here.
-    filename = record[0]
+    filename, attempts = record
+    if attempts > MAX_ATTEMPTS:
+        # Failed tries end in FAILED at MAX_ATTEMPTS, so getting here means
+        # earlier tries never finished
+        raise GaveUpError(f"Document {file_id} reached attempt {attempts} without finishing")
     file_path = os.path.join(UPLOAD_FOLDER, filename)
 
     logger.info("Reading file: %s", filename)
@@ -248,10 +262,11 @@ def handle_failure(conn, cursor, file_id, error, span, started):
     span.set_attribute("error.kind", kind)
 
     if kind == TRANSIENT:
-        # Back to PENDING while it waits for the next try
+        # Back to PENDING while it waits for the next try. The attempt was
+        # already counted when it started.
         cursor.execute(
-            "UPDATE documents SET status = 'PENDING', attempts = COALESCE(attempts, 0) + 1, "
-            "last_error = %s, updated_at = now() WHERE id = %s RETURNING attempts",
+            "UPDATE documents SET status = 'PENDING', last_error = %s, updated_at = now() "
+            "WHERE id = %s RETURNING attempts",
             (message, file_id),
         )
         row = cursor.fetchone()
@@ -290,10 +305,12 @@ def handle_delivery(connection, channel, delivery_tag, body):
     the connection's thread with add_callback_threadsafe.
     """
     retry_after = None
+    dead_letter = False
     try:
         file_id = int(body.decode())
     except (UnicodeDecodeError, ValueError):
-        logger.error("Dropping unprocessable message %r", body)
+        logger.error("Unprocessable message %r, moving it to the dead letter queue", body)
+        dead_letter = True
     else:
         try:
             retry_after = process_file(file_id)
@@ -306,7 +323,10 @@ def handle_delivery(connection, channel, delivery_tag, body):
             retry_after = backoff_delay(3)
             logger.exception("Unexpected error handling document %s, retrying in %.0fs", file_id, retry_after)
 
-    if retry_after is None:
+    if dead_letter:
+        # Rejected without requeue: RabbitMQ moves it to doc_queue.dlq
+        settle = functools.partial(channel.basic_reject, delivery_tag=delivery_tag, requeue=False)
+    elif retry_after is None:
         settle = functools.partial(channel.basic_ack, delivery_tag=delivery_tag)
     else:
         # Held while waiting; with prefetch 1 this worker takes nothing else
@@ -339,7 +359,9 @@ def main():
         try:
             connection = pika.BlockingConnection(parameters)
             channel = connection.channel()
-            channel.queue_declare(queue=QUEUE_NAME, durable=True)
+            # passive: only check it exists. The backend declares it with its
+            # dead letter settings, and a plain declaration here would conflict.
+            channel.queue_declare(queue=QUEUE_NAME, passive=True)
 
             logger.info("Worker started, waiting for messages in %s", QUEUE_NAME)
 

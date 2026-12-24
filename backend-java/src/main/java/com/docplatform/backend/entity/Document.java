@@ -33,7 +33,7 @@ public class Document {
     // to find documents stuck in PENDING or PROCESSING.
     private Instant updatedAt;
 
-    // Failed tries so far, counted by the worker for temporary errors
+    // Tries started so far, counted by the worker (a try that crashed counts too)
     private Integer attempts;
 
     // Why the last try failed, written by the worker in words safe to show the user

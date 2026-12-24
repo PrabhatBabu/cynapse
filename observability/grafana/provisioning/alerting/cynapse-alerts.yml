@@ -40,6 +40,43 @@ groups:
             type: gt
             params:
             - 10
+  - uid: cynapse-dead-letters
+    title: Dead letter queue not empty
+    condition: C
+    for: 0s
+    noDataState: OK
+    execErrState: Error
+    annotations:
+      summary: Messages are in doc_queue.dlq, i.e. a message was unreadable or redelivered
+        too often. Inspect them in the RabbitMQ console (Queues > doc_queue.dlq > Get messages),
+        then purge the queue. Stuck documents are re-sent by the sweeper.
+    labels:
+      app: cynapse
+    data:
+    - refId: A
+      relativeTimeRange:
+        from: 900
+        to: 0
+      datasourceUid: prometheus
+      model:
+        refId: A
+        expr: sum(rabbitmq_queue_messages_ready{queue="doc_queue.dlq"})
+        instant: true
+        range: false
+        intervalMs: 1000
+        maxDataPoints: 43200
+    - refId: C
+      datasourceUid: __expr__
+      model:
+        refId: C
+        type: threshold
+        expression: A
+        conditions:
+        - type: query
+          evaluator:
+            type: gt
+            params:
+            - 0
   - uid: cynapse-doc-failures
     title: Document processing failures
     condition: C
