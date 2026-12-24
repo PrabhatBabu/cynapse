@@ -26,13 +26,13 @@ graph TD
 
         %% PYTHON SERVICES
         subgraph Python_Stack ["🐍 Python AI Services"]
-            Worker[("⚙️ Ingestion Worker<br><b>Python 3.9</b><br>Libs: <i>LangChain, pika, PyPDF</i><br>(Background Process)")]:::python
-            ChatService[("🧠 RAG Chat Service<br><b>Python 3.9 + Flask</b><br>Libs: <i>LangChain, OpenAI</i>")]:::python
+            Worker[("⚙️ Ingestion Worker<br><b>Python 3.14</b><br>Libs: <i>LangChain, pika, PyPDF</i><br>(Background Process)")]:::python
+            ChatService[("🧠 RAG Chat Service<br><b>Python 3.14 + Flask</b><br>Libs: <i>LangChain, OpenAI</i>")]:::python
         end
     end
 
     %% EXTERNAL
-    OpenAI[("<b>OpenAI API</b><br>(Embeddings <br>& GPT-3.5)")]:::external
+    OpenAI[("<b>OpenAI API</b><br>(Embeddings <br>& Chat)")]:::external
 
     %% FLOWS
     User <-->|HTTP| Frontend

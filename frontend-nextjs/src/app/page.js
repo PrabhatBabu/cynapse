@@ -1,11 +1,22 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
+
+const API_URL = "http://localhost:8080/api";
+const POLL_INTERVAL_MS = 3000;
+const POLL_TIMEOUT_MS = 5 * 60 * 1000;
+
+const UPLOAD_TONE_CLASSES = {
+  progress: "text-[#8b949e]",
+  success: "text-green-400",
+  error: "text-red-400",
+};
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState("home");
   
   const [file, setFile] = useState(null);
-  const [uploadStatus, setUploadStatus] = useState("");
+  const [uploadStatus, setUploadStatus] = useState({ text: "", tone: "progress" });
+  const latestUpload = useRef(0);
   const [chatMessage, setChatMessage] = useState("");
   const [chatHistory, setChatHistory] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -14,28 +25,64 @@ export default function Home() {
     setFile(e.target.files[0]);
   };
 
+  // The worker processes files in the background, so an accepted upload isn't
+  // finished yet: keep checking until it completes or fails.
+  const watchDocument = async (id, upload) => {
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
+
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+      if (latestUpload.current !== upload) return;
+
+      try {
+        const res = await fetch(`${API_URL}/documents/${id}`);
+        if (!res.ok) continue;
+
+        const { status } = await res.json();
+        if (latestUpload.current !== upload) return;
+
+        if (status === "COMPLETED") {
+          setUploadStatus({ text: "Ready! You can now ask questions about this file.", tone: "success" });
+          return;
+        }
+        if (status === "FAILED") {
+          setUploadStatus({ text: "Processing failed. The file may be damaged or have no readable text.", tone: "error" });
+          return;
+        }
+      } catch (error) {
+        // A brief connection problem shouldn't end the wait, so try again
+        console.error(error);
+      }
+    }
+
+    setUploadStatus({ text: "Still processing. This is taking longer than usual.", tone: "progress" });
+  };
+
   const handleUpload = async () => {
     if (!file) {
       alert("Please select a file first!");
       return;
     }
-    setUploadStatus("Uploading...");
+    const upload = ++latestUpload.current;
+    setUploadStatus({ text: "Uploading...", tone: "progress" });
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      const res = await fetch("http://localhost:8080/api/upload", {
+      const res = await fetch(`${API_URL}/upload`, {
         method: "POST",
         body: formData,
       });
       if (res.ok) {
-        setUploadStatus("Upload Successful!");
+        const { id } = await res.json();
+        setUploadStatus({ text: "Processing...", tone: "progress" });
+        await watchDocument(id, upload);
       } else {
-        setUploadStatus("Upload Failed.");
+        setUploadStatus({ text: "Upload Failed.", tone: "error" });
       }
     } catch (error) {
       console.error(error);
-      setUploadStatus("⛓️‍💥 Error connecting to server.");
+      setUploadStatus({ text: "⛓️‍💥 Error connecting to server.", tone: "error" });
     }
   };
 
@@ -47,7 +94,7 @@ export default function Home() {
     setIsLoading(true);
 
     try {
-      const res = await fetch("http://localhost:5000/chat", { 
+      const res = await fetch(`${API_URL}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: chatMessage }),
@@ -136,9 +183,9 @@ export default function Home() {
                     className="w-full h-8 bg-lime-950 hover:bg-lime-900 text-white text-xs font-bold rounded-[6px] border border-[rgba(240,246,252,0.1)] transition-colors">
                     ➕ Add File to Database
                   </button>
-                  {uploadStatus && (
-                    <p className={`mt-2 text-xs ${uploadStatus.includes("Success") ? "text-green-400" : "text-red-400"}`}>
-                      {uploadStatus}
+                  {uploadStatus.text && (
+                    <p aria-live="polite" className={`mt-2 text-xs ${UPLOAD_TONE_CLASSES[uploadStatus.tone]}`}>
+                      {uploadStatus.text}
                     </p>
                   )}
                 </div>
