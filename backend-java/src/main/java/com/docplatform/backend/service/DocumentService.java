@@ -2,6 +2,8 @@ package com.docplatform.backend.service;
 
 import com.docplatform.backend.entity.Document;
 import com.docplatform.backend.repository.DocumentRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -12,9 +14,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Optional;
 
 @Service
 public class DocumentService {
+
+    private static final Logger log = LoggerFactory.getLogger(DocumentService.class);
 
     @Autowired
     private DocumentRepository documentRepository;
@@ -23,6 +28,10 @@ public class DocumentService {
     private RabbitTemplate rabbitTemplate;
 
     private final String UPLOAD_DIR = "uploads/";
+
+    public Optional<Document> getDocument(Long id) {
+        return documentRepository.findById(id);
+    }
 
     public Document uploadFile(MultipartFile file) throws IOException {
         // Create upload directory
@@ -37,7 +46,7 @@ public class DocumentService {
         Path path = Paths.get(filePath);
         Files.write(path, file.getBytes());
         String absolutePath = path.toAbsolutePath().toString();
-        System.out.println(">>> JAVA SAVED FILE AT: " + absolutePath);
+        log.info("Saved uploaded file to {}", absolutePath);
 
         // Save metadata to Database
         Document doc = new Document();

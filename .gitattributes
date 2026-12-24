@@ -1,0 +1,11 @@
+# Keep LF everywhere, including Windows checkouts. Docker builds and shell
+# scripts break on CRLF, and mixed endings make every file show as modified.
+* text=auto eol=lf
+
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary

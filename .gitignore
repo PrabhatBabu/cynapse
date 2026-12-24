@@ -25,7 +25,6 @@ __pycache__/
 *.pyo
 
 backend-java/target/
-backend-java/.mvn/wrapper/maven-wrapper.properties
 backend-java/help.md
 *.class
 *.jar
