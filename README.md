@@ -122,6 +122,7 @@ Question text and document contents are kept out of all three.
 | Alert | Fires when |
 | --- | --- |
 | Queue backlog | More than 10 documents have been waiting for 5 minutes |
+| Dead letter queue not empty | A message is in `doc_queue.dlq` (see [Reliability](#reliability)) |
 | Document processing failures | A document failed in the last 15 minutes |
 | Slow chat responses | Chat p95 has been above 15 seconds for 5 minutes |
 | OpenAI errors | An OpenAI call failed in the last 15 minutes |
@@ -136,6 +137,40 @@ Useful queries in Explore:
 | Prometheus | `up` | Whether each scrape target is reachable |
 
 Latency panels need more than one request since a service started, because the first request only creates the metric.
+
+---
+
+## Reliability
+
+The pipeline is built so that documents don't get stuck, lost or indexed twice, and every failure ends with a status and reason the user can act on. [`more/reliability-architecture.html`](./more/reliability-architecture.html) shows the pipeline before and after these changes.
+
+**Upload (backend)**
+
+* Files are stored as `uploads/<uuid>.<ext>`, so uploads with the same name can't overwrite each other. The original name is kept for display only.
+* Uploads are identified by the SHA-256 of their content. Uploading the same content again, under any name, returns the existing document instead of indexing it twice. If that document had failed, it is queued again.
+* The backend waits for RabbitMQ to confirm each message. If RabbitMQ is down, the upload still succeeds and the document waits as `PENDING`.
+* A sweeper re-sends documents stuck in `PENDING` for 10 minutes or `PROCESSING` for 30 minutes, e.g. because RabbitMQ was down.
+
+**Processing (worker)**
+
+| Error | Examples | What happens |
+| --- | --- | --- |
+| Temporary | OpenAI rate limit, timeout or 5xx, database error, unknown error | Retried with exponential backoff and jitter (about 5s, 10s, 20s, 40s), up to 5 attempts, then `FAILED` |
+| Permanent | No readable text (scanned or handwritten), unreadable file, file missing, OpenAI rejects the input | `FAILED` straight away |
+| Configuration | Invalid OpenAI API key, no credit left | `FAILED` straight away, logged as an error. Fix the setup, then retry. |
+
+* The reason is saved in `last_error` in words meant for the user, and the UI shows it with a **Retry** button (`POST /api/documents/{id}/retry`).
+* Each document is locked in Postgres while it is processed, so several worker replicas never process the same one at once. Documents that are already `COMPLETED` are skipped.
+* An attempt is counted when it starts, so a document that keeps crashing the worker ends as `FAILED` after 5 tries instead of looping.
+* The worker reconnects when RabbitMQ or Postgres are unavailable, and Docker restarts it if it exits.
+
+**Queue (RabbitMQ)**
+
+* `doc_queue` is a quorum queue. A message redelivered more than 10 times, or one that can't be read, moves to `doc_queue.dlq`, and the *Dead letter queue not empty* alert fires.
+* To handle it, open the RabbitMQ console → Queues → `doc_queue.dlq` → *Get messages* to see the document ids, then *Purge Messages*. The sweeper re-sends documents that are still unfinished, and any `FAILED` document can be retried from the UI.
+* The queues are declared by the backend only. **Upgrading from an older version:** the old `doc_queue` was a classic queue and must be deleted first. `docker compose down` followed by `docker compose up -d` does this, because RabbitMQ keeps no data between containers.
+
+The sweeper timings can be changed in `backend-java/src/main/resources/application.properties` (`docs.sweeper.*`).
 
 ---
 

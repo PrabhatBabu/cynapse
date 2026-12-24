@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cynapse – Document pipeline reliability: before and after</title>
+<style>
+  :root {
+    --ink: #1f2430; --muted: #5b6272; --line: #8a91a0; --bg: #f7f8fa;
+    --box: #ffffff; --box-stroke: #c9ced8;
+    --changed: #0f8b8d; --changed-fill: #e8f6f6;
+    --problem: #c2410c; --new: #6d28d9;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         color: var(--ink); background: var(--bg); }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 40px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .card { background: #fff; border: 1px solid var(--box-stroke); border-radius: 10px; padding: 16px; max-width: 1240px; }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--ink); }
+  .t { font-size: 15px; font-weight: 600; }
+  .d { font-size: 12.5px; fill: var(--muted); }
+  .lbl { font-size: 12px; fill: var(--muted); }
+  .legend { display: flex; gap: 20px; flex-wrap: wrap; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 3px;
+                         vertical-align: -2px; margin-right: 6px; border: 2px solid var(--box-stroke); background: #fff; }
+  .legend .lg-changed::before { border-color: var(--changed); background: var(--changed-fill); }
+  .legend .lg-new::before { border-color: var(--new); border-style: dashed; background: #f3effd; }
+  .legend .lg-problem::before { border-radius: 50%; border-color: var(--problem); background: var(--problem); }
+  table { border-collapse: collapse; margin-top: 14px; width: 100%; max-width: 1240px; background: #fff; font-size: 14px; }
+  th, td { border: 1px solid var(--box-stroke); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef0f4; }
+  td.n { width: 34px; text-align: center; font-weight: 700; color: var(--problem); }
+  code { font-size: 13px; background: #eef0f4; padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<h1>Document pipeline reliability</h1>
+<p class="sub">How uploaded documents were processed before, and how they are processed now that Phases 1–4 are in place (built with multiple worker replicas in mind).</p>
+
+<!-- ===================================================== BEFORE -->
+<h2>Before</h2>
+<div class="card">
+<svg viewBox="0 0 1200 530" role="img" aria-label="Architecture before the changes">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a91a0"/>
+    </marker>
+  </defs>
+  <g fill="#fff" stroke="#c9ced8" stroke-width="1.5">
+    <rect x="30"  y="210" width="170" height="90"  rx="8"/>
+    <rect x="290" y="190" width="240" height="130" rx="8"/>
+    <rect x="620" y="220" width="170" height="70"  rx="8"/>
+    <rect x="880" y="190" width="270" height="130" rx="8"/>
+    <rect x="590" y="40"  width="220" height="60"  rx="8"/>
+    <rect x="440" y="420" width="360" height="80"  rx="8"/>
+    <rect x="60"  y="420" width="220" height="70"  rx="8"/>
+    <rect x="930" y="420" width="220" height="70"  rx="8"/>
+  </g>
+
+  <text x="45" y="240" class="t">Frontend (Next.js)</text>
+  <text x="45" y="262" class="d">upload · poll status</text>
+  <text x="45" y="280" class="d">chat</text>
+
+  <text x="305" y="218" class="t">Backend (Spring Boot)</text>
+  <text x="305" y="242" class="d">save uploads/&lt;original name&gt;</text>
+  <text x="305" y="262" class="d">insert row, status PENDING</text>
+  <text x="305" y="282" class="d">publish id (no confirm)</text>
+  <text x="305" y="302" class="d">return document</text>
+
+  <text x="635" y="248" class="t">RabbitMQ</text>
+  <text x="635" y="270" class="d">doc_queue (classic)</text>
+
+  <text x="895" y="218" class="t">File worker ×1</text>
+  <text x="895" y="242" class="d">PROCESSING → read → embed</text>
+  <text x="895" y="262" class="d">→ replace chunks → COMPLETED</text>
+  <text x="895" y="282" class="d">any other error → FAILED</text>
+  <text x="895" y="302" class="d">DB error → requeue, no limit</text>
+
+  <text x="605" y="66" class="t">Shared volume</text>
+  <text x="605" y="86" class="d">uploads/</text>
+
+  <text x="455" y="450" class="t">PostgreSQL + pgvector</text>
+  <text x="455" y="474" class="d">documents (status) · document_chunks (embeddings)</text>
+
+  <text x="75" y="448" class="t">Chat service</text>
+  <text x="75" y="470" class="d">vector search → OpenAI answer</text>
+
+  <text x="945" y="448" class="t">OpenAI API</text>
+  <text x="945" y="470" class="d">embeddings · chat</text>
+
+  <g stroke="#8a91a0" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <line x1="200" y1="255" x2="288" y2="255"/>
+    <line x1="530" y1="255" x2="618" y2="255"/>
+    <line x1="790" y1="255" x2="878" y2="255"/>
+    <line x1="480" y1="190" x2="588" y2="92"/>
+    <line x1="810" y1="85"  x2="955" y2="188"/>
+    <line x1="450" y1="320" x2="520" y2="418"/>
+    <line x1="950" y1="320" x2="780" y2="418"/>
+    <line x1="1040" y1="320" x2="1040" y2="418"/>
+    <line x1="330" y1="320" x2="200" y2="418"/>
+    <line x1="280" y1="460" x2="438" y2="460"/>
+  </g>
+  <text x="222" y="247" class="lbl">HTTP</text>
+  <text x="560" y="247" class="lbl">id</text>
+  <text x="808" y="247" class="lbl">consume</text>
+  <text x="470" y="130" class="lbl">write file</text>
+  <text x="880" y="118" class="lbl">read file</text>
+  <text x="490" y="378" class="lbl">insert row</text>
+  <text x="870" y="385" class="lbl">status · chunks</text>
+  <text x="1050" y="375" class="lbl">embed</text>
+  <text x="215" y="378" class="lbl">/chat</text>
+  <text x="300" y="452" class="lbl">vector search</text>
+
+  <!-- problem badges -->
+  <g font-size="13" font-weight="700" text-anchor="middle">
+    <circle cx="545" cy="150" r="12" fill="#c2410c"/><text x="545" y="155" fill="#fff">1</text>
+    <circle cx="575" cy="278" r="12" fill="#c2410c"/><text x="575" y="283" fill="#fff">2</text>
+    <circle cx="1150" cy="282" r="12" fill="#c2410c"/><text x="1150" y="287" fill="#fff">3</text>
+    <circle cx="1150" cy="320" r="12" fill="#c2410c"/><text x="1150" y="325" fill="#fff">4</text>
+    <circle cx="835" cy="278" r="12" fill="#c2410c"/><text x="835" y="283" fill="#fff">5</text>
+    <circle cx="200" cy="210" r="12" fill="#c2410c"/><text x="200" y="215" fill="#fff">6</text>
+    <circle cx="290" cy="190" r="12" fill="#c2410c"/><text x="290" y="195" fill="#fff">7</text>
+    <circle cx="880" cy="190" r="12" fill="#c2410c"/><text x="880" y="195" fill="#fff">8</text>
+    <circle cx="1150" cy="190" r="12" fill="#c2410c"/><text x="1150" y="195" fill="#fff">9</text>
+  </g>
+</svg>
+<div class="legend"><span class="lg-problem">reliability problem (see table)</span></div>
+</div>
+
+<table>
+  <tr><th>#</th><th>Problem</th><th>Effect</th><th>Fixed in</th></tr>
+  <tr><td class="n">1</td><td>Files are saved under their original name</td><td>Uploading two files with the same name overwrites the first; the name also allows path traversal</td><td>Phase 1</td></tr>
+  <tr><td class="n">2</td><td>Row is saved, then the message is sent with no confirmation</td><td>If the send fails, the document stays PENDING forever</td><td>Phase 1</td></tr>
+  <tr><td class="n">3</td><td>All non-DB errors mark the document FAILED at once</td><td>A temporary OpenAI rate limit or timeout fails the document permanently</td><td>Phase 2</td></tr>
+  <tr><td class="n">4</td><td>DB errors are requeued with no limit; crashes are redelivered with no limit</td><td>A file that crashes the worker (e.g. runs out of memory) blocks the queue forever</td><td>Phase 2 + 3</td></tr>
+  <tr><td class="n">5</td><td>Messages that can't be parsed are acked and dropped</td><td>The message is lost with no trace except a log line</td><td>Phase 3</td></tr>
+  <tr><td class="n">6</td><td>No way to retry, and no error reason shown</td><td>A FAILED document can only be uploaded again</td><td>Phase 4</td></tr>
+  <tr><td class="n">7</td><td>No duplicate check</td><td>The same content is embedded again (and paid for again)</td><td>Phase 1 + 2</td></tr>
+  <tr><td class="n">8</td><td>Redeliveries are only serialized inside one worker process</td><td>With more than one replica, two workers can process the same document at once</td><td>Phase 2</td></tr>
+  <tr><td class="n">9</td><td>The worker exits when RabbitMQ's hostname stops resolving, and has no restart policy</td><td>Stopping RabbitMQ leaves the worker down until someone restarts it</td><td>Phase 2</td></tr>
+</table>
+
+<!-- ===================================================== AFTER -->
+<h2>After (implemented)</h2>
+<div class="card">
+<svg viewBox="0 0 1200 660" role="img" aria-label="Architecture after the changes">
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a91a0"/>
+    </marker>
+  </defs>
+
+  <!-- changed components -->
+  <g fill="#e8f6f6" stroke="#0f8b8d" stroke-width="2">
+    <rect x="20"  y="190" width="200" height="120" rx="8"/>
+    <rect x="290" y="120" width="290" height="290" rx="8"/>
+    <rect x="640" y="190" width="200" height="90"  rx="8"/>
+    <rect x="620" y="40"  width="240" height="60"  rx="8"/>
+    <rect x="420" y="540" width="420" height="100" rx="8"/>
+    <!-- worker stack -->
+    <rect x="916" y="124" width="270" height="250" rx="8" opacity=".45"/>
+    <rect x="908" y="132" width="270" height="250" rx="8" opacity=".7"/>
+    <rect x="900" y="140" width="270" height="250" rx="8"/>
+  </g>
+  <!-- new components -->
+  <g fill="#f3effd" stroke="#6d28d9" stroke-width="2" stroke-dasharray="6 4">
+    <rect x="305" y="320" width="260" height="76" rx="6"/>
+    <rect x="640" y="340" width="200" height="80" rx="8"/>
+  </g>
+  <!-- unchanged -->
+  <g fill="#fff" stroke="#c9ced8" stroke-width="1.5">
+    <rect x="40"  y="555" width="220" height="70" rx="8"/>
+    <rect x="950" y="555" width="220" height="70" rx="8"/>
+  </g>
+
+  <text x="35" y="218" class="t">Frontend (Next.js)</text>
+  <text x="35" y="242" class="d">upload · poll status</text>
+  <text x="35" y="262" class="d">shows last_error</text>
+  <text x="35" y="282" class="d">Retry button (FAILED docs)</text>
+
+  <text x="305" y="148" class="t">Backend (Spring Boot)</text>
+  <text x="305" y="172" class="d">1  SHA-256 of file content</text>
+  <text x="305" y="192" class="d">2  duplicate → return existing doc</text>
+  <text x="305" y="210" class="d">     (re-queue it if FAILED)</text>
+  <text x="305" y="230" class="d">3  save as uploads/&lt;uuid&gt;</text>
+  <text x="305" y="250" class="d">4  insert row (hash is unique)</text>
+  <text x="305" y="270" class="d">5  publish id, wait for confirm</text>
+  <text x="305" y="294" class="d">POST /documents/{id}/retry</text>
+
+  <text x="320" y="344" class="t" fill="#6d28d9">Sweeper (scheduled)  NEW</text>
+  <text x="320" y="366" class="d">re-publish docs stuck in</text>
+  <text x="320" y="384" class="d">PENDING / PROCESSING too long</text>
+
+  <text x="655" y="218" class="t">RabbitMQ</text>
+  <text x="655" y="240" class="d">doc_queue (quorum)</text>
+  <text x="655" y="260" class="d">delivery limit 10 · DLX</text>
+
+  <text x="655" y="366" class="t" fill="#6d28d9">doc_queue.dlq  NEW</text>
+  <text x="655" y="388" class="d">bad or over-limit messages</text>
+  <text x="655" y="406" class="d">Grafana alert if &gt; 0</text>
+
+  <text x="915" y="168" class="t">File workers ×N (auto-restart)</text>
+  <text x="915" y="192" class="d">lock per document (advisory lock)</text>
+  <text x="915" y="212" class="d">skip if already COMPLETED</text>
+  <text x="915" y="236" class="d">transient → exp. backoff + jitter,</text>
+  <text x="915" y="254" class="d">     requeue (max 5 attempts)</text>
+  <text x="915" y="278" class="d">permanent → FAILED + last_error</text>
+  <text x="915" y="298" class="d">config → FAILED + alert</text>
+  <text x="915" y="322" class="d">bad message → DLQ</text>
+  <text x="915" y="346" class="d">attempt counted at start (crashes too)</text>
+  <text x="915" y="370" class="d">reconnects while RabbitMQ is down</text>
+
+  <text x="635" y="66" class="t">Shared volume</text>
+  <text x="635" y="86" class="d">uploads/&lt;uuid&gt;.&lt;ext&gt;</text>
+
+  <text x="435" y="568" class="t">PostgreSQL + pgvector</text>
+  <text x="435" y="592" class="d">documents: status · content_hash (unique) · attempts</text>
+  <text x="435" y="610" class="d">                   last_error · updated_at</text>
+  <text x="435" y="628" class="d">document_chunks (unchanged)</text>
+
+  <text x="55" y="583" class="t">Chat service</text>
+  <text x="55" y="605" class="d">unchanged</text>
+
+  <text x="965" y="583" class="t">OpenAI API</text>
+  <text x="965" y="605" class="d">unchanged</text>
+
+  <g stroke="#8a91a0" stroke-width="1.6" fill="none" marker-end="url(#b)">
+    <line x1="220" y1="250" x2="288" y2="250"/>
+    <line x1="580" y1="230" x2="638" y2="230"/>
+    <line x1="840" y1="222" x2="898" y2="222"/>
+    <line x1="898" y1="262" x2="842" y2="262" stroke-dasharray="5 4"/>
+    <line x1="740" y1="280" x2="740" y2="338"/>
+    <line x1="900" y1="370" x2="842" y2="385"/>
+    <line x1="565" y1="345" x2="660" y2="282"/>
+    <line x1="520" y1="120" x2="618" y2="78"/>
+    <line x1="860" y1="80"  x2="980" y2="138"/>
+    <line x1="440" y1="410" x2="540" y2="538"/>
+    <line x1="970" y1="390" x2="790" y2="538"/>
+    <line x1="1060" y1="390" x2="1060" y2="553"/>
+    <line x1="330" y1="410" x2="170" y2="553"/>
+    <line x1="260" y1="590" x2="418" y2="590"/>
+  </g>
+  <text x="226" y="242" class="lbl">upload</text>
+  <text x="226" y="270" class="lbl">retry</text>
+  <text x="588" y="222" class="lbl">id ✓</text>
+  <text x="846" y="214" class="lbl">consume</text>
+  <text x="848" y="278" class="lbl">requeue</text>
+  <text x="748" y="316" class="lbl">over limit</text>
+  <text x="850" y="408" class="lbl">reject</text>
+  <text x="573" y="372" class="lbl">re-publish</text>
+  <text x="535" y="92" class="lbl">write</text>
+  <text x="930" y="100" class="lbl">read</text>
+  <text x="500" y="475" class="lbl">row · stale check</text>
+  <text x="880" y="480" class="lbl">status · chunks · attempts</text>
+  <text x="1070" y="480" class="lbl">embed</text>
+  <text x="200" y="480" class="lbl">/chat</text>
+  <text x="290" y="582" class="lbl">vector search</text>
+</svg>
+<div class="legend">
+  <span class="lg-changed">changed</span>
+  <span class="lg-new">new</span>
+  <span>unchanged</span>
+</div>
+</div>
+
+<table>
+  <tr><th>Phase</th><th>Change</th><th>Fixes</th></tr>
+  <tr><td>1</td><td>Save files as <code>uploads/&lt;uuid&gt;</code>, SHA-256 duplicate check (unique index; a duplicate of a FAILED document re-queues it), publisher confirms, sweeper for documents stuck in PENDING (10 min) / PROCESSING (30 min), worker skips COMPLETED documents</td><td>1, 2, 7</td></tr>
+  <tr><td>2</td><td>Error sorting (transient / permanent / config), exponential backoff with jitter, max 5 attempts, <code>attempts</code> + <code>last_error</code> columns, advisory lock per document, OpenAI client retries and timeout, worker reconnects instead of exiting, <code>restart: unless-stopped</code></td><td>3, 4, 8, 9</td></tr>
+  <tr><td>3</td><td>Quorum queue with delivery limit 10, dead-letter exchange, <code>doc_queue.dlq</code>, DLQ alert and dashboard line, malformed messages dead-lettered, attempts counted when a try starts so crash loops end as FAILED. Upgrading needs the old classic <code>doc_queue</code> deleted (<code>docker compose down</code> does it).</td><td>4, 5</td></tr>
+  <tr><td>4</td><td><code>POST /api/documents/{id}/retry</code>, error reason and Retry button in the UI, "retrying" hint during automatic retries</td><td>6</td></tr>
+</table>
+
+</body>
+</html>
