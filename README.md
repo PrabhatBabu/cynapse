@@ -196,6 +196,8 @@ Run these from the project root. `<service>` is one of: `frontend`, `backend`, `
 
 ![Worker Logs](./more/logs.png)
 
+### 3. Grafana Dashboard
+![Grafana Dashboard](./more/grafana-dashboard.png)
 ---
 
 ## Contact
