@@ -38,7 +38,7 @@ export default function Home() {
         const res = await fetch(`${API_URL}/documents/${id}`);
         if (!res.ok) continue;
 
-        const { status } = await res.json();
+        const { status, lastError } = await res.json();
         if (latestUpload.current !== upload) return;
 
         if (status === "COMPLETED") {
@@ -46,9 +46,19 @@ export default function Home() {
           return;
         }
         if (status === "FAILED") {
-          setUploadStatus({ text: "Processing failed. The file may be damaged or have no readable text.", tone: "error" });
+          // lastError is written by the worker in words meant for the user
+          setUploadStatus({
+            text: `Processing failed. ${lastError || "The file may be damaged or have no readable text."}`,
+            tone: "error",
+            retryId: id,
+          });
           return;
         }
+        // The worker retries temporary errors by itself; say so while it waits
+        setUploadStatus({
+          text: lastError ? "Processing... (retrying after a temporary problem)" : "Processing...",
+          tone: "progress",
+        });
       } catch (error) {
         // A brief connection problem shouldn't end the wait, so try again
         console.error(error);
@@ -83,6 +93,25 @@ export default function Home() {
     } catch (error) {
       console.error(error);
       setUploadStatus({ text: "⛓️‍💥 Error connecting to server.", tone: "error" });
+    }
+  };
+
+  const handleRetry = async (id) => {
+    const upload = ++latestUpload.current;
+    setUploadStatus({ text: "Retrying...", tone: "progress" });
+
+    try {
+      const res = await fetch(`${API_URL}/documents/${id}/retry`, { method: "POST" });
+      // 409: it isn't FAILED any more (e.g. retried from another tab), so just follow it
+      if (res.ok || res.status === 409) {
+        setUploadStatus({ text: "Processing...", tone: "progress" });
+        await watchDocument(id, upload);
+      } else {
+        setUploadStatus({ text: "Retry failed. Please try again.", tone: "error", retryId: id });
+      }
+    } catch (error) {
+      console.error(error);
+      setUploadStatus({ text: "⛓️‍💥 Error connecting to server.", tone: "error", retryId: id });
     }
   };
 
@@ -187,6 +216,13 @@ export default function Home() {
                     <p aria-live="polite" className={`mt-2 text-xs ${UPLOAD_TONE_CLASSES[uploadStatus.tone]}`}>
                       {uploadStatus.text}
                     </p>
+                  )}
+                  {uploadStatus.retryId && (
+                    <button
+                      onClick={() => handleRetry(uploadStatus.retryId)}
+                      className="mt-2 w-full h-7 bg-[#21262d] hover:bg-[#30363d] text-[#e6edf3] text-xs font-semibold rounded-[6px] border border-[#30363d] transition-colors">
+                      ↻ Retry
+                    </button>
                   )}
                 </div>
                 

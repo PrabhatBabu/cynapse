@@ -37,8 +37,29 @@ public class DocumentService {
 
     private final String UPLOAD_DIR = "uploads/";
 
+    public enum RetryResult { QUEUED, NOT_FAILED, NOT_FOUND }
+
     public Optional<Document> getDocument(Long id) {
         return documentRepository.findById(id);
+    }
+
+    // Only a FAILED document can be retried. The check and the status change are
+    // one conditional update, so a double click queues it only once.
+    public RetryResult retryDocument(Long id) {
+        if (requeueIfFailed(id)) {
+            return RetryResult.QUEUED;
+        }
+        return documentRepository.existsById(id) ? RetryResult.NOT_FAILED : RetryResult.NOT_FOUND;
+    }
+
+    // FAILED -> PENDING with attempts and last_error reset, then queued
+    private boolean requeueIfFailed(Long id) {
+        if (documentRepository.requeueIfFailed(id, Instant.now()) != 1) {
+            return false;
+        }
+        log.info("Document {} queued again after failing", id);
+        publisher.publish(id);
+        return true;
     }
 
     public Document uploadFile(MultipartFile file) throws IOException {
@@ -91,9 +112,7 @@ public class DocumentService {
     // queued again, the same as pressing Retry.
     private Document reuseExisting(Document doc) {
         log.info("Upload has the same content as document {} ({}), reusing it", doc.getId(), doc.getStatus());
-        if ("FAILED".equals(doc.getStatus())
-                && documentRepository.requeueIfFailed(doc.getId(), Instant.now()) == 1) {
-            publisher.publish(doc.getId());
+        if ("FAILED".equals(doc.getStatus()) && requeueIfFailed(doc.getId())) {
             return documentRepository.findById(doc.getId()).orElse(doc);
         }
         return doc;

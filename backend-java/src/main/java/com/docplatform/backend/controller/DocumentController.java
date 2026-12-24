@@ -58,6 +58,17 @@ public class DocumentController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    // Queues a FAILED document again. 409 if it isn't FAILED (e.g. already retrying).
+    @PostMapping("/documents/{id}/retry")
+    public ResponseEntity<?> retryDocument(@PathVariable Long id) {
+        return switch (documentService.retryDocument(id)) {
+            case QUEUED -> ResponseEntity.ok(documentService.getDocument(id).orElseThrow());
+            case NOT_FAILED -> ResponseEntity.status(409)
+                    .body(Map.of("error", "Only failed documents can be retried"));
+            case NOT_FOUND -> ResponseEntity.notFound().build();
+        };
+    }
+
     @PostMapping("/chat")
     public ResponseEntity<?> chatWithDocument(@RequestBody Map<String, String> payload) {
         String question = payload.get("question");
