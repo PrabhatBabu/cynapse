@@ -32,7 +32,8 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
     // Conditional, so only one caller wins and publishes when several race
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("update Document d set d.status = 'PENDING', d.updatedAt = :now "
+    @Query("update Document d set d.status = 'PENDING', d.updatedAt = :now, "
+            + "d.attempts = 0, d.lastError = null "
             + "where d.id = :id and d.status = 'FAILED'")
     int requeueIfFailed(@Param("id") Long id, @Param("now") Instant now);
 }

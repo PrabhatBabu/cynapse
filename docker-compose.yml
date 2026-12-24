@@ -69,6 +69,7 @@ services:
   worker-file-processor:
     build: ./worker-python
     container_name: doc_platform_worker_files
+    restart: unless-stopped
     command: opentelemetry-instrument python worker.py
     depends_on:
       - rabbitmq
@@ -97,6 +98,7 @@ services:
   worker-chat-service:
     build: ./worker-python
     container_name: doc_platform_worker_chat
+    restart: unless-stopped
     command: opentelemetry-instrument python chat_service.py
     depends_on:
       - rabbitmq
