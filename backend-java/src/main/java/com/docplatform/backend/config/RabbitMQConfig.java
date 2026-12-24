@@ -7,8 +7,10 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class RabbitMQConfig {
 
+    public static final String DOC_QUEUE = "doc_queue";
+
     @Bean
     public Queue docQueue() {
-        return new Queue("doc_queue", true);
+        return new Queue(DOC_QUEUE, true);
     }
 }

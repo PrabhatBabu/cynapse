@@ -79,20 +79,28 @@ def process_file(file_id):
     cursor = conn.cursor()
 
     try:
-        cursor.execute("UPDATE documents SET status = %s WHERE id = %s", ('PROCESSING', file_id))
-        conn.commit()
-
-        cursor.execute("SELECT filename FROM documents WHERE id = %s", (file_id,))
+        # The same document can be queued more than once (the sweeper re-sends
+        # stuck ones), so skip it if it is already done instead of paying to
+        # embed it again.
+        cursor.execute(
+            "UPDATE documents SET status = 'PROCESSING', updated_at = now() "
+            "WHERE id = %s AND status <> 'COMPLETED' RETURNING file_path",
+            (file_id,),
+        )
         record = cursor.fetchone()
-        if not record: return
+        conn.commit()
+        if not record:
+            logger.info("Document %s is already completed or no longer exists, skipping", file_id)
+            return
+        # The stored name, e.g. "<uuid>.pdf". Older rows store the original name here.
         filename = record[0]
         file_path = os.path.join(UPLOAD_FOLDER, filename)
-        
+
         logger.info("Reading file: %s", filename)
 
         text_content = ""
         with tracer.start_as_current_span("read_document"):
-            if filename.endswith(".pdf"):
+            if filename.lower().endswith(".pdf"):
                 loader = PyPDFLoader(file_path)
                 pages = loader.load()
                 for page in pages: text_content += page.page_content + "\n"
@@ -123,7 +131,7 @@ def process_file(file_id):
             [(file_id, chunk_text, index, vector) for index, (chunk_text, vector) in enumerate(zip(chunks, vectors))]
         )
 
-        cursor.execute("UPDATE documents SET status = %s WHERE id = %s", ('COMPLETED', file_id))
+        cursor.execute("UPDATE documents SET status = 'COMPLETED', updated_at = now() WHERE id = %s", (file_id,))
         conn.commit()
         logger.info("Document %s is now searchable", file_id)
         span.set_attribute("document.chunks", len(chunks))
@@ -137,7 +145,7 @@ def process_file(file_id):
         span.record_exception(e)
         span.set_status(Status(StatusCode.ERROR, type(e).__name__))
         conn.rollback()
-        cursor.execute("UPDATE documents SET status = %s WHERE id = %s", ('FAILED', file_id))
+        cursor.execute("UPDATE documents SET status = 'FAILED', updated_at = now() WHERE id = %s", (file_id,))
         conn.commit()
         record_outcome("failed", started)
     finally:

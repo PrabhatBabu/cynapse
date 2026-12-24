@@ -4,28 +4,36 @@ import com.docplatform.backend.entity.Document;
 import com.docplatform.backend.repository.DocumentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class DocumentService {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentService.class);
+    private static final Pattern SAFE_EXTENSION = Pattern.compile("[a-z0-9]{1,10}");
+    private static final int MAX_FILENAME_LENGTH = 255;
 
     @Autowired
     private DocumentRepository documentRepository;
 
     @Autowired
-    private RabbitTemplate rabbitTemplate;
+    private DocumentPublisher publisher;
 
     private final String UPLOAD_DIR = "uploads/";
 
@@ -34,35 +42,88 @@ public class DocumentService {
     }
 
     public Document uploadFile(MultipartFile file) throws IOException {
-        // Create upload directory
-        File directory = new File(UPLOAD_DIR);
-        if (!directory.exists()) {
-            directory.mkdirs();
+        byte[] bytes = file.getBytes();
+        String contentHash = sha256(bytes);
+
+        Optional<Document> existing = documentRepository.findByContentHash(contentHash);
+        if (existing.isPresent()) {
+            return reuseExisting(existing.get());
         }
 
-        // Save to disk
-        String originalFilename = file.getOriginalFilename();
-        String filePath = UPLOAD_DIR + originalFilename;
-        Path path = Paths.get(filePath);
-        Files.write(path, file.getBytes());
-        String absolutePath = path.toAbsolutePath().toString();
-        log.info("Saved uploaded file to {}", absolutePath);
+        // Stored under a random name: uploads with the same name can't overwrite
+        // each other, and the user's filename never becomes part of a path
+        String displayName = displayName(file.getOriginalFilename());
+        String storedName = UUID.randomUUID() + extension(displayName);
+        Path directory = Paths.get(UPLOAD_DIR);
+        Files.createDirectories(directory);
+        Path path = directory.resolve(storedName);
+        // Written before the row exists, so a worker never sees a row without its file
+        Files.write(path, bytes);
 
-        // Save metadata to Database
         Document doc = new Document();
-        doc.setFilename(originalFilename);
+        doc.setFilename(displayName);
         doc.setContentType(file.getContentType());
         doc.setSize(file.getSize());
-
-        // Save the text status & filename, not full path yet
-        doc.setFilePath(originalFilename);
+        doc.setFilePath(storedName);
+        doc.setContentHash(contentHash);
         doc.setStatus("PENDING");
 
-        Document savedDoc = documentRepository.save(doc);
+        Document savedDoc;
+        try {
+            savedDoc = documentRepository.saveAndFlush(doc);
+        } catch (DataIntegrityViolationException e) {
+            // The same content was uploaded at the same moment and the other request won
+            Files.deleteIfExists(path);
+            return documentRepository.findByContentHash(contentHash)
+                    .map(this::reuseExisting)
+                    .orElseThrow(() -> e);
+        } catch (RuntimeException e) {
+            Files.deleteIfExists(path);
+            throw e;
+        }
+        log.info("Saved document {} as {}", savedDoc.getId(), path.toAbsolutePath());
 
-        // Send message to RabbitMQ
-        rabbitTemplate.convertAndSend("doc_queue", String.valueOf(savedDoc.getId()));
-
+        publisher.publish(savedDoc.getId());
         return savedDoc;
+    }
+
+    // Same content was uploaded before: never index it twice. A FAILED one is
+    // queued again, the same as pressing Retry.
+    private Document reuseExisting(Document doc) {
+        log.info("Upload has the same content as document {} ({}), reusing it", doc.getId(), doc.getStatus());
+        if ("FAILED".equals(doc.getStatus())
+                && documentRepository.requeueIfFailed(doc.getId(), Instant.now()) == 1) {
+            publisher.publish(doc.getId());
+            return documentRepository.findById(doc.getId()).orElse(doc);
+        }
+        return doc;
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
+    // Keeps only the last part of the name, without any folders
+    private static String displayName(String originalFilename) {
+        String name = originalFilename == null ? "" : originalFilename;
+        name = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1).strip();
+        if (name.isEmpty()) {
+            name = "upload";
+        }
+        return name.length() > MAX_FILENAME_LENGTH ? name.substring(0, MAX_FILENAME_LENGTH) : name;
+    }
+
+    // ".pdf" for "Report.PDF". The worker picks the file reader by it.
+    private static String extension(String filename) {
+        int dot = filename.lastIndexOf('.');
+        if (dot < 0) {
+            return "";
+        }
+        String ext = filename.substring(dot + 1).toLowerCase(Locale.ROOT);
+        return SAFE_EXTENSION.matcher(ext).matches() ? "." + ext : "";
     }
 }

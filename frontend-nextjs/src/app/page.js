@@ -206,7 +206,7 @@ export default function Home() {
                       <span className="text-[#7d8590] mr-2">🔑</span> Please avoid uploading sensitive files
                     </li>
                     <li className="text-xs font-semibold text-[#7d8590] mb-2">
-                      <span className="text-[#7d8590] mr-2">⚠️</span> Duplicate filenames overwrite existing files
+                      <span className="text-[#7d8590] mr-2">⚠️</span> Re-uploading the same file reuses the existing one
                     </li>
                     <li className="text-xs font-semibold text-[#7d8590] mb-2">
                       <span className="text-[#7d8590] mr-2">👤</span> Limit: 1 user session at a time
